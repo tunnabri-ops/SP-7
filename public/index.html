@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SP-7 — room at real size, guesses labelled</title>
+<style>
+  :root { color-scheme: light; --ink:#22201b; --muted:#6b665a; --line:#ddd6c8; --bg:#f7f5f0; --card:#fffdf8; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: ui-sans-system, system-ui, -apple-system, "Segoe UI", sans-serif; background:var(--bg); color:var(--ink); }
+  header { padding:20px 24px 8px; }
+  h1 { margin:0; font-size:24px; letter-spacing:.02em; }
+  header p { margin:6px 0 0; color:var(--muted); max-width:72ch; }
+  main { display:grid; grid-template-columns: minmax(320px, 5fr) 7fr; gap:16px; padding:16px 24px 28px; }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px; }
+  textarea { width:100%; min-height:420px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size:12.5px; line-height:1.45; border:1px solid var(--line); border-radius:8px; padding:10px; background:#fff; color:var(--ink); }
+  button, select { font:inherit; font-size:14px; border:1px solid var(--line); background:#fff; border-radius:8px; padding:7px 12px; cursor:pointer; }
+  button.primary { background:#2e7d4f; border-color:#2e7d4f; color:#fff; font-weight:600; }
+  .row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin:10px 0; }
+  .row label { color:var(--muted); font-size:13px; }
+  #drawing svg { width:100%; height:auto; display:block; }
+  .stats { display:grid; grid-template-columns:repeat(auto-fit,minmax(130px,1fr)); gap:10px; margin:12px 0; }
+  .stat { border:1px solid var(--line); border-radius:10px; padding:10px; background:#fff; }
+  .stat b { display:block; font-size:20px; }
+  .stat span { color:var(--muted); font-size:12px; }
+  ul.findings { margin:8px 0; padding-left:18px; }
+  ul.findings li { margin:4px 0; font-size:14px; }
+  .err { color:#b3402e; } .warn { color:#9a6a12; } .ok { color:#2e7d4f; }
+  table { width:100%; border-collapse:collapse; font-size:13px; }
+  th, td { text-align:left; padding:6px 8px; border-bottom:1px solid var(--line); }
+  .chip { display:inline-block; padding:1px 8px; border-radius:999px; color:#fff; font-size:11px; font-weight:600; }
+  .measured { background:#2e7d4f; } .estimated { background:#c98a1b; } .guessed { background:#b3402e; }
+  footer { padding:0 24px 24px; color:var(--muted); font-size:13px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>SP-7 studio</h1>
+  <p>Describe a room in JSON — every object carries a source label (<b>measured</b>, <b>estimated</b> or <b>guessed</b>) and an error bar. SP-7 validates the geometry, scores how much of the room is fact, and exports a floor plan, wall elevation, Blender script or OBJ at real size.</p>
+</header>
+<main>
+  <section class="card">
+    <div class="row">
+      <button class="primary" id="analyse">Analyse</button>
+      <button id="loadExample">Load example</button>
+      <label for="wall">Elevation wall</label>
+      <select id="wall">
+        <option>south</option><option>north</option><option>east</option><option>west</option>
+      </select>
+    </div>
+    <textarea id="scene" spellcheck="false" aria-label="Scene JSON"></textarea>
+    <div class="row">
+      <span style="color:var(--muted);font-size:13px">Download:</span>
+      <button data-export="plan">Floor plan SVG</button>
+      <button data-export="elevation">Elevation SVG</button>
+      <button data-export="blender">Blender .py</button>
+      <button data-export="obj">OBJ</button>
+      <button data-export="report">Report .md</button>
+    </div>
+    <p id="status" class="ok"></p>
+  </section>
+  <section class="card">
+    <div id="drawing"></div>
+    <div class="stats" id="stats"></div>
+    <div id="findings"></div>
+    <div id="objects"></div>
+  </section>
+</main>
+<footer>Runs entirely on your machine. Sizes are bounding boxes; a guessed wardrobe stays red in every export until you measure it.</footer>
+<script>
+const $ = (id) => document.getElementById(id);
+const FILENAMES = { plan:'floor-plan.svg', elevation:'elevation.svg', blender:'room.py', obj:'room.obj', report:'report.md' };
+
+function sceneJson() {
+  return JSON.parse($('scene').value);
+}
+function setStatus(text, cls) {
+  $('status').textContent = text;
+  $('status').className = cls || '';
+}
+async function analyse() {
+  let scene;
+  try { scene = sceneJson(); } catch (e) { setStatus('JSON error: ' + e.message, 'err'); return; }
+  const res = await fetch('/api/analyse', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ scene, wall: $('wall').value }),
+  });
+  const data = await res.json();
+  if (!res.ok) { setStatus(data.error || 'Analysis failed.', 'err'); return; }
+  setStatus(data.ok ? 'Scene is physically consistent.' : 'Scene has errors — see findings.', data.ok ? 'ok' : 'err');
+  $('drawing').innerHTML = data.planSvg + data.elevationSvg;
+  const ev = data.evidence;
+  $('stats').innerHTML = [
+    [ev.confidenceScore + '/100', 'confidence — ' + ev.verdict],
+    [ev.room.floorArea + ' m²', 'floor area'],
+    [ev.freeFloorPct + '%', 'free floor (' + ev.freeFloor + ' m²)'],
+    [data.score + '/100', 'validation score'],
+  ].map(([v, l]) => '<div class="stat"><b>' + v + '</b><span>' + l + '</span></div>').join('');
+  const items = data.errors.map((e) => '<li class="err">' + e + '</li>')
+    .concat(data.warnings.map((w) => '<li class="warn">' + w + '</li>'));
+  $('findings').innerHTML = items.length
+    ? '<h3>Findings</h3><ul class="findings">' + items.join('') + '</ul>' : '';
+  const rows = (scene.objects || []).map((o) =>
+    '<tr><td>' + o.name + '</td><td>' + o.width + ' × ' + o.depth + ' × ' + o.height + ' ' + (scene.unit || 'm') + '</td>'
+    + '<td><span class="chip ' + (o.source || 'estimated') + '">' + (o.source || 'estimated') + '</span></td>'
+    + '<td>±' + (o.errorCm ?? '—') + ' cm</td></tr>').join('');
+  $('objects').innerHTML = '<h3>Evidence</h3><table><thead><tr><th>Object</th><th>Size</th><th>Source</th><th>Error</th></tr></thead><tbody>' + rows + '</tbody></table>';
+}
+async function loadExample() {
+  const res = await fetch('/api/example');
+  $('scene').value = JSON.stringify(await res.json(), null, 2);
+  analyse();
+}
+async function download(format) {
+  let scene;
+  try { scene = sceneJson(); } catch (e) { setStatus('JSON error: ' + e.message, 'err'); return; }
+  const res = await fetch('/api/export', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ scene, format, wall: $('wall').value }),
+  });
+  const data = await res.json();
+  if (!res.ok) { setStatus(data.error || 'Export failed.', 'err'); return; }
+  const url = URL.createObjectURL(new Blob([data.text], { type: 'text/plain' }));
+  const a = document.createElement('a');
+  a.href = url; a.download = FILENAMES[format]; a.click();
+  URL.revokeObjectURL(url);
+}
+$('analyse').addEventListener('click', analyse);
+$('loadExample').addEventListener('click', loadExample);
+$('wall').addEventListener('change', analyse);
+document.querySelectorAll('[data-export]').forEach((b) =>
+  b.addEventListener('click', () => download(b.dataset.export)));
+loadExample();
+</script>
+</body>
+</html>
