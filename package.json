@@ -1,0 +1,11 @@
+{
+  "name": "sp-7",
+  "version": "1.0.0",
+  "description": "Rebuild a room at real size from measurements, with every number labelled measured, estimated or guessed: validation, evidence report, photo scaling, floor plan and elevation SVG, Blender script and OBJ export. Local only, zero dependencies.",
+  "main": "src/sp7.js",
+  "bin": { "sp7": "src/cli.js" },
+  "scripts": { "test": "node --test", "start": "node src/cli.js serve", "demo": "node src/cli.js demo" },
+  "keywords": ["room-planner", "floor-plan", "blender", "measurement", "mcp", "ai-agents", "interior"],
+  "license": "MIT",
+  "engines": { "node": ">=18" }
+}
